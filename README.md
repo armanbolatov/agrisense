@@ -23,6 +23,14 @@ uv sync              # install dependencies
 
 Open http://localhost:8000 in your browser.
 
+SAM segmentation also needs the ViT-H weights (2.4 GB):
+
+```bash
+curl -L --create-dirs -o ~/.cache/torch/hub/checkpoints/sam_vit_h_4b8939.pth https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
+```
+
+To put a public demo on a rented GPU, see [deploy/README.md](deploy/README.md).
+
 ### Chat Providers
 
 ```bash

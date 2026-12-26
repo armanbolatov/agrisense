@@ -20,6 +20,7 @@ dependencies = [
     "httpx>=0.28",
     "pydantic>=2.10",
     "mcp>=1.26",
+    "torchvision>=0.25,<0.26",
 ]
 
 [project.scripts]
