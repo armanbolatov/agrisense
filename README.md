@@ -13,7 +13,7 @@ Remote sensing analysis platform built on Sentinel-2 satellite data from Microso
 - **SAM Segmentation** — Interactive click-to-segment using Segment Anything Model (GPU)
 - **Any year** — pick the analysis year (2018–2024); all tools use it
 - **Export** — download results as **GeoTIFF** (NDVI / crop map / change), **CSV** (time series), or **GeoJSON** (SAM segments)
-- **AI Chat (agentic)** — an instruction-tuned **Qwen3** (via vLLM) that *runs analyses on command* ("classify crops in Pavlodar", "show NDVI time series"), navigates to **any place worldwide** (with a Kazakhstan preference), interprets results, explains how the tools work, and answers general questions — streamed token-by-token
+- **AI Chat (agentic)** — an instruction-tuned **Qwen3** (via vLLM) that *runs analyses on command* ("classify crops in Pavlodar", "show NDVI time series"), navigates to **any place worldwide** (with a Kazakhstan preference), interprets results, explains how the tools work, and answers general questions — streamed token-by-token. Commands work in English, Russian and Kazakh ("покажи NDVI в Костанае", "Астанада NDVI көрсет")
 - **Result caching** — re-running an analysis on the same area + dates is instant (no re-download); the preset regions are pre-cached at startup
 - **MCP Server** — Claude Code integration via Model Context Protocol
 
@@ -250,6 +250,7 @@ docker compose run --rm --no-deps -v $PWD:/app agrisense \
 
 ```
 server.py          FastAPI backend — routes, job system, chat, geocoding
+chat_lang.py       Russian and Kazakh chat commands and place names (tests/)
 satellite.py       Sentinel-2 data access via Planetary Computer (parallel band reads)
 geo_utils.py       Coordinate transforms, raster-to-vector, PNG encoding, charts
 indices.py         NDVI, NDWI, EVI computation + phenology heuristics

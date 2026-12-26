@@ -22,6 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+import chat_lang
+
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
@@ -185,6 +187,68 @@ REGION_PRESETS = [
     {"name": "Almaty Region", "bbox": [76.8, 43.15, 77.05, 43.3], "country": "Kazakhstan"},
 ]
 
+def _bbox_around(hit, fallback_name):
+    """~25x25 km bbox centered on a Nominatim hit, and its short name."""
+    lat, lon = float(hit["lat"]), float(hit["lon"])
+    dlat = 0.125  # ~13.9 km
+    dlon = 0.125 / abs(np.cos(np.radians(lat)))  # adjust for latitude
+    bbox = [round(lon - dlon, 4), round(lat - dlat, 4), round(lon + dlon, 4), round(lat + dlat, 4)]
+    return bbox, hit.get("display_name", fallback_name).split(",")[0]
+
+
+_geocode_cache: dict = {}  # names -> (bbox, name); presets of a demo repeat a lot
+
+
+async def _geocode_names(names, only_kz=False, lang="ru"):
+    """Best settlement or administrative area among candidate names.
+
+    Used for Russian and Kazakh, where the dictionary form has to be guessed. Anything
+    that is not a place or a boundary is dropped: "Караганде" alone finds a monument.
+    """
+    import re
+    import httpx
+    if not names:
+        return None, None
+    for name in names:
+        known = chat_lang.known_place(name, lang)
+        if known:
+            return _bbox_around({"lat": known[0], "lon": known[1], "display_name": known[2]}, name)
+    key = (tuple(names), only_kz, lang)
+    if key in _geocode_cache:
+        return _geocode_cache[key]
+    best, best_score = None, 0.0
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            for name in names[:3]:
+                for kz in ((True,) if only_kz else (True, False)):
+                    params = {"q": name, "format": "json", "limit": 3, "accept-language": lang}
+                    if kz:
+                        params["countrycodes"] = "kz"
+                    resp = await client.get("https://nominatim.openstreetmap.org/search", params=params,
+                                            headers={"User-Agent": "AgriSense/1.0"})
+                    for hit in resp.json():
+                        if hit.get("class") not in ("place", "boundary"):
+                            continue
+                        # Same preference for Kazakhstan as in _geocode_region
+                        score = float(hit.get("importance", 0)) / (0.6 if kz else 1.0)
+                        # "Костанай" means the city, not the region around it
+                        if hit.get("addresstype") in ("state", "region", "county", "district") \
+                                and not re.search(r"область|район|облысы|ауданы", name):
+                            score *= 0.5
+                        if score > best_score:
+                            best, best_score = hit, score
+                if best_score >= 0.6:  # clear match: spare the public geocoder
+                    break
+    except Exception as e:
+        print(f"Geocode error: {e}")
+        return None, None
+    found = _bbox_around(best, names[0]) if best else (None, None)
+    if len(_geocode_cache) > 256:
+        _geocode_cache.clear()
+    _geocode_cache[key] = found
+    return found
+
+
 async def _geocode_region(text, force=False):
     """Geocode a place name anywhere in the world using OpenStreetMap Nominatim.
 
@@ -199,6 +263,9 @@ async def _geocode_region(text, force=False):
     """
     import re
     import httpx
+
+    if chat_lang.language(text) != "en":
+        return await _geocode_names(*chat_lang.place_names(text))
 
     text_lower = text.lower().strip()
     if not force:
@@ -267,20 +334,7 @@ async def _geocode_region(text, force=False):
         return None, None
 
     try:
-        lat = float(hit["lat"])
-        lon = float(hit["lon"])
-        name = hit.get("display_name", cleaned).split(",")[0]
-
-        # Build a ~25x25 km bbox centered on the point
-        dlat = 0.125  # ~13.9 km
-        dlon = 0.125 / abs(np.cos(np.radians(lat)))  # adjust for latitude
-        bbox = [
-            round(lon - dlon, 4),
-            round(lat - dlat, 4),
-            round(lon + dlon, 4),
-            round(lat + dlat, 4),
-        ]
-        return bbox, name
+        return _bbox_around(hit, cleaned)
     except Exception as e:
         print(f"Geocode error: {e}")
         return None, None
@@ -786,11 +840,13 @@ How AgriSense works (use this to answer accurately, keep it brief):
   points on the map (green=include, red=exclude), and SAM predicts the object/field
   outline as a polygon.
 - "Detect change" computes the NDVI difference between two years' peak seasons.
-- You can also type commands here ("classify crops in Pavlodar", "run ndvi") and a
-  place name to navigate the map.
+- You can also type commands here in English, Russian or Kazakh and the app runs them:
+  "classify crops in Pavlodar", "покажи NDVI в Костанае", "Астанада NDVI көрсет", or just
+  a place name to move the map. If a request was not run, suggest such a phrase.
 
 Rules:
 - Base any claim about *results* on the "Current state" data. Never invent numbers.
+- Reply in the language of the user's last message.
 - Be concise and warm: 1-4 sentences, plain text, no markdown, no code blocks.
 
 Crop phenology hints: winter crops peak in May-June, spring/summer crops peak in
@@ -993,6 +1049,10 @@ _NO_PROVIDER_MSG = (
 async def _resolve_chat(req):
     """Decide nav/action/error without the LLM. Returns a response dict, or
     None if the message should go to the LLM."""
+    lang = chat_lang.language(req.message)
+    if lang != "en":
+        return await _resolve_chat_cyrillic(req.message, lang)
+
     # 1. Analysis command first — so "show ndvi time series" runs an analysis
     #    instead of being mistaken for a "show <place>" navigation command.
     tool = _detect_analysis_intent(req.message)
@@ -1023,6 +1083,32 @@ async def _resolve_chat(req):
 
     # 4. Otherwise -> LLM.
     return None
+
+
+async def _resolve_chat_cyrillic(message, lang):
+    """_resolve_chat for Russian and Kazakh: same order, same response dict."""
+    text = chat_lang.REPLIES[lang]
+    not_found = {"response": text["not_found"], "action": None}
+
+    tool = chat_lang.detect_analysis(message)
+    if tool:
+        names, only_kz = chat_lang.place_in_command(message)
+        bbox, place = await _geocode_names(names, only_kz, lang)
+        if names and not bbox:
+            return not_found  # do not analyse some other area instead
+        resp = {"response": text["running"].format(tool=chat_lang.TOOL_NAMES[lang][tool],
+                                                   place=f" — {place}" if place else ""),
+                "action": tool}
+        if bbox:
+            resp.update(bbox=bbox, region_name=place)
+        return resp
+
+    target = chat_lang.navigation_target(message)
+    bbox, place = await _geocode_names(*chat_lang.place_names(message, target), lang)
+    if bbox:
+        return {"response": text["selected"].format(place=place), "action": None,
+                "bbox": bbox, "region_name": place}
+    return not_found if target else None
 
 
 @app.post("/api/chat")
