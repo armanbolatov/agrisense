@@ -100,6 +100,9 @@ choice but needs its fine-tuned checkpoint in `../terramind/output`.
 
 ## Hosting & remote access
 
+For a one-command public demo on a rented GPU (no Docker needed), see
+[deploy/README.md](deploy/README.md).
+
 Run it on any machine with an NVIDIA GPU + the toolkit. The app binds
 `0.0.0.0:${AGRISENSE_PORT:-8501}`, so it's reachable on the host's network.
 

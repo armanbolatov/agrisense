@@ -10,6 +10,7 @@ set -e
 cd "$(dirname "$0")"
 
 PROVIDER="${1:-local}"
+OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:3b}"
 OLLAMA_BIN="${OLLAMA_BIN:-$(command -v ollama || echo "$HOME/.local/bin/ollama")}"
 
 case "$PROVIDER" in
@@ -22,15 +23,15 @@ case "$PROVIDER" in
         fi
 
         # Check model exists
-        if ! "$OLLAMA_BIN" list 2>/dev/null | grep -q "qwen2.5:3b"; then
-            echo "Pulling qwen2.5:3b model..."
-            "$OLLAMA_BIN" pull qwen2.5:3b
+        if ! "$OLLAMA_BIN" list 2>/dev/null | grep -q "$OLLAMA_MODEL"; then
+            echo "Pulling $OLLAMA_MODEL model..."
+            "$OLLAMA_BIN" pull $OLLAMA_MODEL
         fi
 
         export CHAT_PROVIDER=local
         export LOCAL_LLM_URL=http://localhost:11434/v1
-        export LOCAL_LLM_MODEL=qwen2.5:3b
-        echo "Chat: Ollama (qwen2.5:3b)"
+        export LOCAL_LLM_MODEL=$OLLAMA_MODEL
+        echo "Chat: Ollama ($OLLAMA_MODEL)"
         ;;
     anthropic)
         if [ -z "$ANTHROPIC_API_KEY" ]; then
